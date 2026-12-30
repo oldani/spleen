@@ -118,6 +118,16 @@ struct Signup {
 | `max` | `too_long` | `too_big` | `too_many` |
 | `email` | `invalid_email` | | |
 
+A field with a fixed set of values is an enum. Any other text is `not_allowed`:
+
+```blood
+@derive(std.Json, spleen.Input)
+@std.Json(rename_all: "snake_case")
+enum Status { Draft, InReview, Published }
+```
+
+It accepts the names `std.Json` writes, here `draft`, `in_review` and `published`.
+
 If the JSON uses another name for a field, set it for both derives:
 `@std.Json(rename: "firstName")` and `@spleen.Input(rename: "firstName")`.
 

@@ -29,8 +29,21 @@ fn check_rules(s: std.meta.Schema, field: std.meta.Field, min: Option<i64>, max:
     if min is .Some(low) && max is .Some(high) && low > high { fail refuse(field.name, "`min` is bigger than `max`") }
 }
 
-fn input_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
-    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "spleen.Input goes on a struct") }
+fn choice_plan(s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    for variant in variants {
+        if !variant.fields.is_empty() { fail refuse(variant.name, "an enum used as input can't carry data") }
+    }
+    let read_choice = std.meta.declared_use(s, "spleen.internal.read_choice")?
+    let b = std.meta.builder(s)
+    let target = std.meta.named_ty(mut b, s.target)
+    let value = std.meta.param(mut b, 0)
+    let path = std.meta.param(mut b, 1)
+    let errors = std.meta.param(mut b, 3)
+    let body: std.meta.Expr = quote { $read_choice::<$(target)>($value, $path, mut $errors) }
+    std.meta.emit_one(b, "read", .Default, body)
+}
+
+fn object_plan(s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let read_field = std.meta.declared_use(s, "spleen.internal.read_field")?
     let is_object = std.meta.declared_use(s, "spleen.internal.is_object")?
     let taken = std.meta.declared_use(s, "spleen.internal.taken")?
@@ -76,7 +89,13 @@ fn input_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refuse
 }
 
 pub fn derive_input(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { input_plan(s)? } catch {
+    try {
+        match std.meta.def_info(s, s.target).shape {
+            .Struct { fields, .. } => object_plan(s, fields)?,
+            .Enum { variants, .. } => choice_plan(s, variants)?,
+            _ => fail refuse("", "spleen.Input goes on a struct or an enum"),
+        }
+    } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }
 }

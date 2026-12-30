@@ -17,7 +17,7 @@ pub fn InputErrors.add(mut errors: InputErrors, field: str, code: str) {
 @deriver(
     derive_input,
     attrs: Input.Attrs,
-    uses: [spleen.internal.read_field, spleen.internal.is_object, spleen.internal.taken, Rules, std.Option, std.Vec],
+    uses: [spleen.internal.read_field, spleen.internal.is_object, spleen.internal.taken, spleen.internal.read_choice, Rules, std.Option, std.Vec],
 )
 pub trait Input {
     fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self>
@@ -175,6 +175,14 @@ impl<T: Input> Input for Vec<T> {
 pub fn spleen.internal.read_field<T: Input>(object: Option<view std.json.Value>, path: str, name: str, rules: Rules, mut errors: InputErrors) -> Option<T> {
     let value: Option<view std.json.Value> = match object { .Some(found) => found.get_first_view(name), .None => .None }
     Input.read<T>(value, if path == "" { name.clone() } else { "$path.$name" }, rules, mut errors)
+}
+
+pub fn spleen.internal.read_choice<T: std.Json>(value: Option<view std.json.Value>, path: str, mut errors: InputErrors) -> Option<T> {
+    let name = read_as<str>(value, path, mut errors, { v => v.as_str() })
+    let .Some(text) = name else { return .None }
+    let choice = (try std.json.decode<T>(std.json.encode(text))).ok()
+    if choice.is_none() { errors.add(path, "not_allowed") }
+    choice
 }
 
 pub fn spleen.internal.is_object(value: Option<view std.json.Value>, path: str, mut errors: InputErrors) -> bool {

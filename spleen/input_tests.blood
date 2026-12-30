@@ -104,6 +104,36 @@ test "nested problems carry their path" {
         == "startCity.name required, stops[1].name too_short, stops[2] invalid"
 }
 
+@derive(Copy, std.Json, spleen.Input)
+@std.Json(rename_all: "snake_case")
+priv enum Status {
+    Draft,
+    InReview,
+    @std.Json(rename: "live")
+    Published,
+}
+
+@derive(std.Json, spleen.Input)
+priv struct Article { status: Status, previous: Option<Status>, history: Vec<Status> }
+
+test "an enum accepts the names std.Json writes" {
+    for status in [Status.Draft, Status.InReview, Status.Published] {
+        let article = std.json.encode(Article { status, previous: .None, history: [] })
+        let errors = InputErrors { fields: [] }
+        let read = Input.read<Article>(.Some(std.json.Value.parse(article)?), "", Rules {}, mut errors)
+        assert errors.fields.is_empty()
+        assert std.json.encode(read) == article
+    }
+}
+
+test "an enum refuses any other value" {
+    assert problems<Article>(r#"{"status":"gone","previous":"Draft","history":["live","draft ","published"]}"#)?
+        == "status not_allowed, previous not_allowed, history[1] not_allowed, history[2] not_allowed"
+    assert problems<Article>(r#"{"status":"","history":[]}"#)? == "status not_allowed"
+    assert problems<Article>(r#"{"status":0,"history":[{"draft":{}}]}"#)? == "status invalid, history[0] invalid"
+    assert problems<Article>(r#"{"previous":null,"history":[null]}"#)? == "status required, history[0] required"
+}
+
 test "a reply lists at most 100 problems" {
     let errors = InputErrors { fields: [] }
     let list = std.json.Value.parse("[${std.text.join([ "0" for _ in 0..500 ], ",")}]")?
