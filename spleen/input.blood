@@ -1,0 +1,184 @@
+namespace spleen
+
+const MAX_FIELD_ERRORS: u64 = 100
+
+pub struct Input.Attrs { min: i64 = 0, max: i64 = 0, email: bool = false, rename: str = "" }
+
+@derive(Copy)
+pub struct Rules { min: Option<i64> = .None, max: Option<i64> = .None, email: bool = false }
+
+pub struct InputErrors { fields: Vec<FieldError> }
+
+pub fn InputErrors.add(mut errors: InputErrors, field: str, code: str) {
+    if errors.fields.len() == MAX_FIELD_ERRORS { return }
+    errors.fields.push(FieldError { field: field.clone(), code: code.clone() })
+}
+
+@deriver(
+    derive_input,
+    attrs: Input.Attrs,
+    uses: [spleen.internal.read_field, spleen.internal.is_object, spleen.internal.taken, Rules, std.Option, std.Vec],
+)
+pub trait Input {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self>
+}
+
+fn read_as<T>(value: Option<view std.json.Value>, path: str, mut errors: InputErrors, convert: std.json.Value -> Option<T>) -> Option<T> {
+    let .Some(found) = value else {
+        errors.add(path, "required")
+        return .None
+    }
+    if found.is_null() {
+        errors.add(path, "required")
+        return .None
+    }
+    let converted = convert(found)
+    if converted.is_none() { errors.add(path, "invalid") }
+    converted
+}
+
+fn is_below(n: u64, min: Option<i64>) -> bool { min is .Some(limit) && limit > 0 && n < limit.to_u64() }
+
+fn is_above(n: u64, max: Option<i64>) -> bool { max is .Some(limit) && (limit < 0 || n > limit.to_u64()) }
+
+fn check_size(size: u64, path: str, rules: Rules, low: str, high: str, mut errors: InputErrors) {
+    if is_below(size, rules.min) { errors.add(path, low) }
+    if is_above(size, rules.max) { errors.add(path, high) }
+}
+
+fn is_email(text: str) -> bool {
+    let parts = text.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || text.len() > 254 { return false }
+    for c in text.chars() { if c <= 32 || c == 127 { return false } }
+    let labels = parts[1].split(".")
+    labels.len() > 1 && !labels.any({ label => label.is_empty() })
+}
+
+fn read_unsigned(value: Option<view std.json.Value>, path: str, rules: Rules, limit: u64, mut errors: InputErrors) -> Option<u64> {
+    let read = read_as<u64>(value, path, mut errors, { v => v.as_u64().filter { n => n <= limit } })
+    if read is .Some(n) { check_size(n, path, rules, "too_small", "too_big", mut errors) }
+    read
+}
+
+fn read_signed(value: Option<view std.json.Value>, path: str, rules: Rules, low: i64, high: i64, mut errors: InputErrors) -> Option<i64> {
+    let read = read_as<i64>(value, path, mut errors, { v => v.as_i64().filter { n => n >= low && n <= high } })
+    if read is .Some(n) {
+        if rules.min is .Some(min) && n < min { errors.add(path, "too_small") }
+        if rules.max is .Some(max) && n > max { errors.add(path, "too_big") }
+    }
+    read
+}
+
+impl Input for str {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        let read = read_as<str>(value, path, mut errors, { v => v.as_str() })
+        if read is .Some(text) {
+            check_size(std.text.char_count(text), path, rules, "too_short", "too_long", mut errors)
+            if rules.email && !is_email(text) { errors.add(path, "invalid_email") }
+        }
+        read
+    }
+}
+
+impl Input for bool {
+    fn read(value: Option<view std.json.Value>, path: str, _rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_as<bool>(value, path, mut errors, { v => v.as_bool() })
+    }
+}
+
+impl Input for u8 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_unsigned(value, path, rules, std.u8.MAX.to_u64(), mut errors).map { move n => n.to_u8() }
+    }
+}
+
+impl Input for u16 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_unsigned(value, path, rules, std.u16.MAX.to_u64(), mut errors).map { move n => n.to_u16() }
+    }
+}
+
+impl Input for u32 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_unsigned(value, path, rules, std.u32.MAX.to_u64(), mut errors).map { move n => n.to_u32() }
+    }
+}
+
+impl Input for u64 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_unsigned(value, path, rules, std.u64.MAX, mut errors)
+    }
+}
+
+impl Input for i8 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_signed(value, path, rules, std.i8.MIN.to_i64(), std.i8.MAX.to_i64(), mut errors).map { move n => n.to_i8() }
+    }
+}
+
+impl Input for i16 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_signed(value, path, rules, std.i16.MIN.to_i64(), std.i16.MAX.to_i64(), mut errors).map { move n => n.to_i16() }
+    }
+}
+
+impl Input for i32 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_signed(value, path, rules, std.i32.MIN.to_i64(), std.i32.MAX.to_i64(), mut errors).map { move n => n.to_i32() }
+    }
+}
+
+impl Input for i64 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        read_signed(value, path, rules, std.i64.MIN, std.i64.MAX, mut errors)
+    }
+}
+
+impl Input for f64 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        let read = read_as<f64>(value, path, mut errors, { v => v.as_f64() })
+        if read is .Some(n) {
+            if rules.min is .Some(min) && n < min.to_f64() { errors.add(path, "too_small") }
+            if rules.max is .Some(max) && n > max.to_f64() { errors.add(path, "too_big") }
+        }
+        read
+    }
+}
+
+impl Input for f32 {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        Input.read<f64>(value, path, rules, mut errors).map { move n => n.to_f32() }
+    }
+}
+
+impl<T: Input> Input for Option<T> {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        let .Some(found) = value else { return .Some(.None) }
+        if found.is_null() { return .Some(.None) }
+        Input.read<T>(value, path, rules, mut errors).map { move read => Option<T>.Some(read) }
+    }
+}
+
+impl<T: Input> Input for Vec<T> {
+    fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
+        let count = read_as<u64>(value, path, mut errors, { v => if v.is_array() { .Some(v.len()) } else { .None } })
+        let (.Some(list), .Some(len)) = (value, count) else { return .None }
+        check_size(len, path, rules, "too_few", "too_many", mut errors)
+        let items: Vec<T> = []
+        for i in 0..len {
+            if Input.read<T>(list.at_view(i), "$path[$i]", Rules {}, mut errors) is .Some(item) { items.push(item) }
+        }
+        .Some(items)
+    }
+}
+
+pub fn spleen.internal.read_field<T: Input>(object: Option<view std.json.Value>, path: str, name: str, rules: Rules, mut errors: InputErrors) -> Option<T> {
+    let value: Option<view std.json.Value> = match object { .Some(found) => found.get_first_view(name), .None => .None }
+    Input.read<T>(value, if path == "" { name.clone() } else { "$path.$name" }, rules, mut errors)
+}
+
+pub fn spleen.internal.is_object(value: Option<view std.json.Value>, path: str, mut errors: InputErrors) -> bool {
+    read_as<()>(value, path, mut errors, { v => if v.is_object() { .Some(()) } else { .None } }).is_some()
+}
+
+pub fn spleen.internal.taken<T>(move read: Option<T>) -> T fails { std.NotFound } { read.get()? }

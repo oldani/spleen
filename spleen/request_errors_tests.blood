@@ -1,9 +1,7 @@
 namespace spleen
 
-type Percent = u64 where self <= 100
-
-@derive(std.Json)
-priv struct Draft { title: str, done: Percent, note: Option<str> }
+@derive(std.Json, spleen.Input)
+priv struct Draft { title: str, note: Option<str> }
 
 @derive(Copy, http.Query)
 priv struct Page { limit: u64 }
@@ -67,7 +65,7 @@ const ROUTE_NOT_FOUND: str = r#"404 {"error":{"code":"route_not_found"}}"#
 test "good requests still get through" {
     provide { Tasks.Test, Tasks.Http.App } {
         assert get("/tasks/5", "") == "200 5"
-        assert post("/tasks", r#"{"title":"milk","done":10}"#) == "200 milk"
+        assert post("/tasks", r#"{"title":"milk"}"#) == "200 milk"
         assert get("/search?limit=5&exact=true", "") == "200 5 true"
         assert get("/search?limit=5", "") == "200 5 false"
         assert get("/pages?limit=5", "") == "200 5"
@@ -94,9 +92,8 @@ test "a body that is not the expected json" {
             assert post("/tasks", body) == BAD_REQUEST
         }
         assert post("/tasks", "{}") == invalid_body("title", "required")
-        assert post("/tasks", r#"{"title":5,"done":1}"#) == invalid_body("title", "invalid")
-        assert post("/tasks", r#"{"title":"milk","done":500}"#) == invalid_body("done", "invalid")
-        assert post("/tasks", r#"{"title":"milk","done":1,"note":5}"#) == invalid_body("note", "invalid")
+        assert post("/tasks", r#"{"title":5}"#) == invalid_body("title", "invalid")
+        assert post("/tasks", r#"{"title":"milk","note":5}"#) == invalid_body("note", "invalid")
     }
 }
 

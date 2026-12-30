@@ -1,0 +1,143 @@
+namespace spleen
+
+priv fn problems<T: Input>(json: str) -> str fails { std.json.Bad } {
+    let errors = InputErrors { fields: [] }
+    let _ = Input.read<T>(.Some(std.json.Value.parse(json)?), "", Rules {}, mut errors)
+    std.text.join([ "${error.field} ${error.code}" for error in errors.fields ], ", ")
+}
+
+@derive(spleen.Input)
+priv struct Types { text: str, count: u64, on: bool, ratio: f64, small: u8, signed: i32, list: Vec<str> }
+
+const GOOD_TYPES: str = r#"{"text":"a","count":5,"on":true,"ratio":1.5,"small":255,"signed":-3,"list":["x"]}"#
+
+test "values of the right type are accepted" {
+    assert problems<Types>(GOOD_TYPES)? == ""
+    let errors = InputErrors { fields: [] }
+    let .Some(read) = Input.read<Types>(.Some(std.json.Value.parse(GOOD_TYPES)?), "", Rules {}, mut errors) else {
+        assert false
+        return
+    }
+    assert read.text == "a" && read.count == 5 && read.on && read.ratio == 1.5
+    assert read.small == 255 && read.signed == -3 && read.list == ["x"]
+}
+
+test "a value of the wrong type is never converted" {
+    let all_invalid = "text invalid, count invalid, on invalid, ratio invalid, small invalid, signed invalid, list invalid"
+    assert problems<Types>(r#"{"text":5,"count":"5","on":"true","ratio":"1.5","small":"1","signed":"-3","list":"x"}"#)? == all_invalid
+    assert problems<Types>(r#"{"text":true,"count":true,"on":1,"ratio":false,"small":[],"signed":{},"list":{}}"#)? == all_invalid
+}
+
+test "numbers must fit their type" {
+    assert problems<Types>(GOOD_TYPES.replace("5,\"on\"", "-5,\"on\""))? == "count invalid"
+    assert problems<Types>(GOOD_TYPES.replace("5,\"on\"", "5.5,\"on\""))? == "count invalid"
+    assert problems<Types>(GOOD_TYPES.replace("255", "256"))? == "small invalid"
+    assert problems<Types>(GOOD_TYPES.replace("-3", "3000000000"))? == "signed invalid"
+}
+
+test "missing and null fields are required" {
+    assert problems<Types>("{}")? == "text required, count required, on required, ratio required, small required, signed required, list required"
+    assert problems<Types>(GOOD_TYPES.replace("\"a\"", "null"))? == "text required"
+}
+
+test "unknown fields are ignored" {
+    assert problems<Types>(GOOD_TYPES.replace("{", "{\"extra\":1,"))? == ""
+}
+
+@derive(spleen.Input)
+priv struct Ruled {
+    @spleen.Input(min: 2, max: 4)
+    name: Option<str>,
+    @spleen.Input(min: 18, max: 99)
+    age: Option<u64>,
+    @spleen.Input(min: -5, max: 5)
+    level: Option<i64>,
+    @spleen.Input(min: 0, max: 1)
+    ratio: Option<f64>,
+    @spleen.Input(min: 1, max: 2)
+    tags: Option<Vec<str>>,
+    @spleen.Input(email: true)
+    email: Option<str>,
+}
+
+test "rules have their own codes" {
+    assert problems<Ruled>("{}")? == ""
+    assert problems<Ruled>(r#"{"name":"ab","age":18,"level":-5,"ratio":1,"tags":["a"],"email":"a@b.co"}"#)? == ""
+    assert problems<Ruled>(r#"{"name":"a","age":17,"level":-6,"ratio":-0.1,"tags":[]}"#)?
+        == "name too_short, age too_small, level too_small, ratio too_small, tags too_few"
+    assert problems<Ruled>(r#"{"name":"abcde","age":100,"level":6,"ratio":1.1,"tags":["a","b","c"]}"#)?
+        == "name too_long, age too_big, level too_big, ratio too_big, tags too_many"
+}
+
+test "a huge number is too big, not a crash" {
+    assert problems<Ruled>(r#"{"age":18446744073709551615}"#)? == "age too_big"
+}
+
+test "text length counts characters, not bytes" {
+    assert problems<Ruled>(r#"{"name":"ñandú"}"#)? == "name too_long"
+    assert problems<Ruled>(r#"{"name":"ñañá"}"#)? == ""
+}
+
+test "emails" {
+    for good in ["a@b.co", "first.last+tag@mail.example.com"] { assert problems<Ruled>("{\"email\":\"$good\"}")? == "" }
+    for bad in ["", "ana", "@b.co", "a@", "a@b", "a@b.", "a@.co", "a@b@c.co", "a b@c.co"] {
+        assert problems<Ruled>("{\"email\":\"$bad\"}")? == "email invalid_email"
+    }
+}
+
+@derive(spleen.Input)
+priv struct City {
+    @spleen.Input(min: 1)
+    name: str,
+}
+
+@derive(spleen.Input)
+priv struct Trip {
+    @spleen.Input(rename: "startCity")
+    start_city: City,
+    stops: Vec<City>,
+}
+
+test "nested problems carry their path" {
+    assert problems<Trip>(r#"{"startCity":{"name":"Lima"},"stops":[{"name":"Cusco"}]}"#)? == ""
+    assert problems<Trip>(r#"{"startCity":{},"stops":[{"name":"Cusco"},{"name":""},5]}"#)?
+        == "startCity.name required, stops[1].name too_short, stops[2] invalid"
+}
+
+test "a reply lists at most 100 problems" {
+    let errors = InputErrors { fields: [] }
+    let list = std.json.Value.parse("[${std.text.join([ "0" for _ in 0..500 ], ",")}]")?
+    let _ = Input.read<Vec<str>>(.Some(list), "", Rules {}, mut errors)
+    assert errors.fields.len() == 100
+}
+
+@derive(std.Json, spleen.Input)
+priv struct Signup {
+    @spleen.Input(email: true)
+    email: str,
+    @spleen.Input(min: 8)
+    password: str,
+}
+
+@derive(spleen.Api)
+priv service Accounts {
+    @http.post(path: "/signup")
+    @http.body(form)
+    fn signup(form: Signup) -> str fails { Invalid }
+}
+
+priv layer Accounts.Test: Accounts {
+    fn signup(form: Signup) -> str fails { Invalid } {
+        if form.email == "ana@b.co" { fail invalid_field("email", "taken") }
+        "welcome"
+    }
+}
+
+test "a route reports every problem, then the handler's own" {
+    provide { Accounts.Test, Accounts.Http.App } {
+        assert post("/signup", r#"{"email":"leo@b.co","password":"longenough"}"#) == "200 welcome"
+        assert post("/signup", r#"{"email":"ana","password":"abc"}"#)
+            == r#"422 {"error":{"code":"invalid","fields":[{"field":"email","code":"invalid_email"},{"field":"password","code":"too_short"}]}}"#
+        assert post("/signup", r#"{"email":"ana@b.co","password":"longenough"}"#) == invalid_body("email", "taken")
+    }
+}

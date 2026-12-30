@@ -1,0 +1,82 @@
+namespace spleen
+
+fn refuse(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
+
+fn rule_limit(mut b: std.meta.Builder, option: std.meta.Def, limit: Option<i64>) -> std.meta.Expr {
+    let .Some(value) = limit else { return std.meta.enum_unit(mut b, option, "None") }
+    let literal = std.meta.push_expr(mut b, .Lit { lit: .I64 { value } })
+    quote { $option.Some { value: $literal } }
+}
+
+fn limit_of(field: std.meta.Field, key: str) -> Option<i64> fails { std.meta.Refused } {
+    if !std.meta.has_attr(field.attrs, key)? { return .None }
+    .Some(std.meta.attr_int(field.attrs, key, 0)?)
+}
+
+fn check_rules(s: std.meta.Schema, field: std.meta.Field, min: Option<i64>, max: Option<i64>, email: bool) fails { std.meta.Refused } {
+    let ty = std.meta.instance_item(s, field.ty, "std.Option") ?? field.ty
+    let is_text = std.meta.is_str(s, ty)
+    let is_list = std.meta.is_instance(s, ty, "std.Vec", 1)
+    let (is_number, is_signed) = match std.meta.ty_node(s, ty) {
+        .Scalar { kind } => (!(kind is .Bool), kind is .I8 | .I16 | .I32 | .I64 | .F16 | .F32 | .F64),
+        _ => (false, false),
+    }
+    if email && !is_text { fail refuse(field.name, "`email` only works on text") }
+    if (min.is_some() || max.is_some()) && !is_text && !is_list && !is_number {
+        fail refuse(field.name, "`min` and `max` only work on text, numbers and lists")
+    }
+    if !is_signed && ((min ?? 0) < 0 || (max ?? 0) < 0) { fail refuse(field.name, "`min` and `max` can't be negative here") }
+    if min is .Some(low) && max is .Some(high) && low > high { fail refuse(field.name, "`min` is bigger than `max`") }
+}
+
+fn input_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", "spleen.Input goes on a struct") }
+    let read_field = std.meta.declared_use(s, "spleen.internal.read_field")?
+    let is_object = std.meta.declared_use(s, "spleen.internal.is_object")?
+    let taken = std.meta.declared_use(s, "spleen.internal.taken")?
+    let rules = std.meta.declared_use(s, "spleen.Rules")?
+    let option = std.meta.declared_use(s, "std.Option")?
+    let target = s.target
+    let b = std.meta.builder(s)
+    let value = std.meta.param(mut b, 0)
+    let path = std.meta.param(mut b, 1)
+    let errors = std.meta.param(mut b, 3)
+
+    let reads: Vec<std.meta.Step> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    for field in fields {
+        let min = limit_of(field, "min")?
+        let max = limit_of(field, "max")?
+        let is_email = std.meta.attr_bool(field.attrs, "email")?
+        check_rules(s, field, min, max, is_email)?
+
+        let name = std.meta.str_lit(mut b, std.meta.attr_str(field.attrs, "rename", field.name)?)
+        let low = rule_limit(mut b, option, min)
+        let high = rule_limit(mut b, option, max)
+        let email = std.meta.bool_lit(mut b, is_email)
+        let ty = std.meta.push_ty(mut b, .Named { def: option, args: [field.ty] })
+        let slot = "read_${field.name}"
+        let read: std.meta.Expr = quote {
+            $read_field::<$(field.ty)>($value, $path, $name, $rules { min: $low, max: $high, email: $email }, mut $errors)
+        }
+        reads.push(.Let { name: slot.clone(), ty, value: read })
+        let held = std.meta.local(mut b, slot)
+        inits.push(std.meta.FieldInit { name: field.name.clone(), value: quote { $taken::<$(field.ty)>(move $held)? } })
+    }
+
+    let built: std.meta.Expr = quote { $option.Some { value: $target { ..$inits } } }
+    let missing = std.meta.enum_unit(mut b, option, "None")
+    let any = std.meta.wild_pat(mut b)
+    let arms: Vec<std.meta.MatchArm> = [std.meta.arm(mut b, any, missing)]
+    let attempt = std.meta.push_expr(mut b, .Try { body: built, arms, pass_on: false })
+    let fields_read = std.meta.seq(mut b, reads, attempt)
+    let not_object = std.meta.enum_unit(mut b, option, "None")
+    let body: std.meta.Expr = quote { if $is_object($value, $path, mut $errors) { $fields_read } else { $not_object } }
+    std.meta.emit_one(b, "read", .Default, body)
+}
+
+pub fn derive_input(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { input_plan(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

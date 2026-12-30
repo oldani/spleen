@@ -82,8 +82,55 @@ Spleen answers bad requests in the same format, before your code runs:
 {"error":{"code":"invalid","fields":[{"field":"title","code":"required"}]}}
 ```
 
-Only the first wrong field is reported. Malformed or oversized HTTP requests are refused
-before routing, and still get plain text.
+Malformed or oversized HTTP requests are refused before routing, and still get plain text.
+
+## Validation
+
+A type used as a JSON body derives `spleen.Input`. Every field is checked before your handler runs, and
+the reply lists every problem:
+
+```blood
+@derive(std.Json, spleen.Input)
+struct Signup {
+    @spleen.Input(email: true)
+    email: str,
+    @spleen.Input(min: 8, max: 72)
+    password: str,
+    @spleen.Input(min: 18)
+    age: Option<u64>,
+}
+```
+
+```json
+{"error":{"code":"invalid","fields":[
+  {"field":"email","code":"invalid_email"},
+  {"field":"password","code":"too_short"}
+]}}
+```
+
+- Types are strict: `"5"` is not a number and `"true"` is not a bool. Both are `invalid`.
+- A field is `required` unless it is an `Option`. Unknown fields are ignored.
+- Nested fields carry their path, such as `address.city` or `tags[2].name`.
+
+| Rule | Text | Numbers | Lists |
+|---|---|---|---|
+| `min` | `too_short` | `too_small` | `too_few` |
+| `max` | `too_long` | `too_big` | `too_many` |
+| `email` | `invalid_email` | | |
+
+If the JSON uses another name for a field, set it for both derives:
+`@std.Json(rename: "firstName")` and `@spleen.Input(rename: "firstName")`.
+
+Rules that only your code can check use the same format:
+
+```blood
+fn signup(form: Signup) -> User fails { spleen.Invalid } {
+    if is_taken(form.email) { fail spleen.invalid_field("email", "taken") }
+    ...
+}
+```
+
+Query parameters, headers, cookies and forms are checked too, but report only the first problem.
 
 ## Working on Spleen
 
