@@ -1,0 +1,11 @@
+namespace spleen
+
+pub fn serve(port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen(port)?
+    defer std.sys.Net.close_quiet(move listener)
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+
+    std.sys.Stdio.eprintln("spleen: listening on http://localhost:$port")
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+}

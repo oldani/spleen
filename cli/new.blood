@@ -1,0 +1,77 @@
+namespace spleen_cli
+
+const REPO: str = "https://github.com/oldani/spleen.git"
+
+const GITIGNORE: str = ".spleen/\n"
+
+const MAIN: str = r#"namespace app
+
+@derive(std.Json)
+struct Greeting { message: str }
+
+@derive(http.Api)
+service Api {
+    @http.get(path: "/")
+    fn index() -> Greeting
+}
+
+layer Api.Live: Api {
+    fn index() -> Greeting { Greeting { message: "Hello from Spleen" } }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Api.Live, Api.Http.App } { spleen.serve(8080)? }
+}
+"#
+
+fn manifest() -> str {
+    """
+    Package {
+        name: "app"
+        version: "0.1.0"
+        entry: "app.main"
+        deps: [
+            Dep {
+                name: "spleen"
+                source: .Git { url: "$REPO", tag: "v$VERSION", path: "spleen" }
+                caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+            }
+            Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        ]
+        grants: [
+            Grant { via: ["http", "schedule"], caps: [.Clock] }
+            Grant { via: ["http", "tls"], caps: [.Fs] }
+            Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        ]
+    }
+    """
+}
+
+fn write_app(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+    std.sys.write_text(std.path.join(path, "package.blood"), manifest())?
+    std.sys.write_text(std.path.join(path, "main.blood"), MAIN)?
+    std.sys.write_text(std.path.join(path, ".gitignore"), GITIGNORE)?
+}
+
+fn create(path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? {
+        say("$path already exists")
+        return 1
+    }
+    write_app(path)?
+    if !blood(["pkg", "lock"], path)? {
+        say("could not fetch packages, run `blood pkg lock` in $path to retry")
+        return 1
+    }
+    say("created $path\n\n  cd $path\n  spleen server\n")
+    0
+}
+
+test "a new app has a manifest pinned to this version" {
+    provide { std.sys.MemFs } {
+        write_app("/code/shop")?
+        assert std.sys.Fs.read_text("/code/shop/package.blood")?.contains("tag: \"v$VERSION\"")
+        assert std.sys.Fs.read_text("/code/shop/main.blood")? == MAIN
+    }
+}

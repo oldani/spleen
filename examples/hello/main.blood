@@ -1,0 +1,18 @@
+namespace app
+
+@derive(std.Json)
+struct Greeting { message: str }
+
+@derive(http.Api)
+service Api {
+    @http.get(path: "/")
+    fn index() -> Greeting
+}
+
+layer Api.Live: Api {
+    fn index() -> Greeting { Greeting { message: "Hello from Spleen" } }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Api.Live, Api.Http.App } { spleen.serve(8080)? }
+}

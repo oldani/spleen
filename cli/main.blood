@@ -1,0 +1,37 @@
+namespace spleen_cli
+
+const VERSION: str = "0.1.0"
+
+@derive(cli.Command)
+pub enum Command {
+    @cli.Command(help: "Create a new app")
+    New {
+        @cli.Command(positional: true, help: "Folder to create")
+        path: str,
+    },
+    @cli.Command(help: "Run the app, restarting it when a .blood file changes")
+    Server {
+        @cli.Command(positional: true, help: "Program to run (default: the package's entry)")
+        entry: Option<str>,
+    },
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("spleen: $line") }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        cli.run_as<Command>("spleen", VERSION) { command =>
+            try {
+                match command {
+                    .New { path } => create(path)?,
+                    .Server { entry } => serve(entry)?,
+                }
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    say("$path: $kind")
+                    1
+                },
+            }
+        }
+    }
+}

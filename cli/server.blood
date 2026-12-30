@@ -1,0 +1,98 @@
+namespace spleen_cli
+
+const TICK_MS: u64 = 200
+const STOP_NS: u64 = 2_000_000_000
+
+fn find_up(from: str, name: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    loop (dir: str = from.clone()) {
+        if std.sys.Fs.exists(std.path.join(dir, name))? { return .Some(dir) }
+        let parent = std.path.parent(dir) ?? dir.clone()
+        if parent == dir { return .None }
+        continue(parent)
+    }
+}
+
+fn blood(args: Vec<str>, dir: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    cmd.args = args.clone()
+    cmd.cwd = dir.clone()
+    cmd.stdout = .Null
+    cmd.stderr = .Inherit
+    std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+}
+
+fn start(binary: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(std.sys.command(binary), std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true })?
+}
+
+fn stop(move app: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let .Some(child) = app else { return }
+    std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) ?? ()
+    let _ = child.wait_within(STOP_NS) ?? .None
+    std.sys.IoChild.abort(move child)
+}
+
+fn replace(mut app: Option<std.sys.IoChild>, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    stop(std.mem.replace(mut app, move next))
+}
+
+fn has_exited(mut app: Option<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let .Some(child) = std.mem.replace(mut app, .None) else { return false }
+    let exited = (child.try_wait() ?? .Some(.Unknown)).is_some()
+    if exited { std.sys.IoChild.abort(move child) } else { replace(mut app, .Some(move child)) }
+    exited
+}
+
+fn rebuild(args: Vec<str>, binary: str, mut app: Option<std.sys.IoChild>) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if !blood(args, ".")? {
+        say("build failed, waiting for changes")
+        return
+    }
+    replace(mut app, .None)
+    replace(mut app, .Some(start(binary)?))
+}
+
+fn watch_and_run(root: str, args: Vec<str>, binary: str, mut app: Option<std.sys.IoChild>) needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    defer signals.close() ?? ()
+    let watcher = watch.Watch.open(watch.Config { ignore: [".git", ".spleen", "node_modules"], coalesce_ms: 50, gitignore: true })?
+    defer watch.Watch.close(move watcher)
+    let _ = watcher.attach(root)
+
+    rebuild(args, binary, mut app)?
+    let events: Vec<watch.Event> = []
+    while std.sys.Signals.try_recv(signals)? is .None {
+        if has_exited(mut app) { say("the app stopped, waiting for changes") }
+        events.clear()
+        let _ = watcher.next_batch(mut events, TICK_MS)?
+        if events.any({ event => event.path.ends_with(".blood") }) { rebuild(args, binary, mut app)? }
+    }
+}
+
+fn serve(entry: Option<str>) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let here = std.path.resolve(".")?
+    if !std.sys.Fs.exists("package.blood")? {
+        say("no package.blood in this folder")
+        return 1
+    }
+    let root = find_up(here, "workspace.blood")? ?? here.clone()
+    let binary = std.path.join(here, ".spleen/app")
+    std.sys.Fs.make_dir_all(".spleen")?
+    let args: Vec<str> = ["build", "--dev", "-o", binary.clone()]
+    if entry is .Some(name) { args.push(name.clone()) }
+
+    let app: Option<std.sys.IoChild> = .None
+    let ended = try watch_and_run(root, args, binary, mut app)
+    stop(move app)
+    ended?
+    0
+}
+
+test "the watched root is the enclosing workspace" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/code/app")?
+        assert find_up("/code/app", "workspace.blood")? == .None
+        std.sys.write_text("/code/workspace.blood", "")?
+        assert find_up("/code/app", "workspace.blood")? == .Some("/code")
+    }
+}
