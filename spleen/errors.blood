@@ -1,0 +1,78 @@
+namespace spleen
+
+@derive(Copy)
+pub struct Error.Attrs { status: u16 }
+
+@deriver(
+    derive_error,
+    attrs: Error.Attrs,
+    uses: [spleen.internal.error_field, spleen.internal.error_reply],
+)
+pub trait Error {
+    fn reply(error: Self) -> http.Response
+}
+
+pub fn spleen.internal.error_response<E: Error>(error: E) -> http.Response { E.reply(error) }
+
+pub fn spleen.internal.error_field<T: std.Json>(name: str, value: T) -> str {
+    ",\"$name\":${std.json.encode(value)}"
+}
+
+pub fn spleen.internal.error_reply(status: u16, code: str, fields: Vec<str>) -> http.Response {
+    let body = "{\"error\":{\"code\":\"$code\"${std.text.join(fields, "")}}}"
+    http.Response { status, content_type: "application/json", headers: "", body: .Text(body) }
+}
+
+fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+fn snake_case(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let starts_word = is_upper(c) && i > 0 && (!is_upper(name.byte(i - 1)) || (i + 1 < name.len() && !is_upper(name.byte(i + 1))))
+        if starts_word { out.push_byte('_') }
+        out.push_byte(if is_upper(c) { c + 32 } else { c })
+    }
+    out.to_str() ?? name.clone()
+}
+
+pub fn derive_error(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { error_plan(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+fn error_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Enum { variants, .. } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "spleen.Error goes on an enum" }
+    }
+    let to_field = std.meta.declared_use(s, "spleen.internal.error_field")?
+    let to_reply = std.meta.declared_use(s, "spleen.internal.error_reply")?
+    let b = std.meta.builder(s)
+    let arms: Vec<std.meta.MatchArm> = []
+    for variant in variants {
+        let status = std.meta.attr_int(variant.attrs, "status", 0)?
+        if status < 400 || status > 599 {
+            fail std.meta.Refused { field: variant.name.clone(), reason: "needs an error status, such as @spleen.Error(status: 404)" }
+        }
+        if variant.positional {
+            fail std.meta.Refused { field: variant.name.clone(), reason: "its fields need names, such as Locked { by: str }" }
+        }
+        let fields: Vec<std.meta.Expr> = []
+        for field in variant.fields {
+            if field.name == "code" {
+                fail std.meta.Refused { field: variant.name.clone(), reason: "`code` is taken by the error's own code, rename this field" }
+            }
+            let name = std.meta.str_lit(mut b, field.name)
+            let value = std.meta.read_op(mut b, .Local { name: "e_${field.name}" })
+            fields.push(quote { $to_field::<$(field.ty)>($name, $value) })
+        }
+        let status_lit = std.meta.uint_lit(mut b, status.to_u64())
+        let code = std.meta.str_lit(mut b, snake_case(variant.name))
+        let pat = std.meta.variant_bind_pat(mut b, s.target, variant.name, "e_", variant.fields)
+        arms.push(std.meta.arm(mut b, pat, quote { $to_reply($status_lit, $code, [..$fields]) }))
+    }
+    let error = std.meta.param(mut b, 0)
+    let body = std.meta.match_expr(mut b, error, arms)
+    std.meta.emit_one(b, "reply", .Default, body)
+}

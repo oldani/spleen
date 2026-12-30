@@ -1,0 +1,59 @@
+namespace spleen
+
+@derive(spleen.Error)
+priv enum NoteError {
+    @spleen.Error(status: 404)
+    Missing { id: u64 },
+    @spleen.Error(status: 409)
+    Locked { by: str, until: Option<u64> },
+}
+
+@derive(Copy, spleen.Error)
+priv enum AuthError {
+    @spleen.Error(status: 401)
+    BadAPIKey,
+}
+
+@derive(spleen.Api)
+priv service Notes {
+    @http.get(path: "/notes/{id}")
+    fn get(id: u64) -> str fails { NoteError, AuthError }
+}
+
+priv layer Notes.Test: Notes {
+    fn get(id: u64) -> str fails { NoteError, AuthError } {
+        match id {
+            1 => "milk",
+            2 => fail NoteError.Locked { by: "ana \"the editor\"", until: .Some(5) },
+            3 => fail AuthError.BadAPIKey,
+            _ => fail NoteError.Missing { id },
+        }
+    }
+}
+
+test "an error answers with its status, code and data" {
+    provide { Notes.Test, Notes.Http.App } {
+        let locked = http.call(.Get, "/notes/2")
+        assert locked.status == 409
+        assert locked.content_type == "application/json"
+        assert locked.body == .Text(r#"{"error":{"code":"locked","by":"ana \"the editor\"","until":5}}"#)
+
+        let missing = http.call(.Get, "/notes/9")
+        assert missing.status == 404
+        assert missing.body == .Text(r#"{"error":{"code":"missing","id":9}}"#)
+    }
+}
+
+test "an error without data is only a code" {
+    provide { Notes.Test, Notes.Http.App } {
+        let denied = http.call(.Get, "/notes/3")
+        assert denied.status == 401
+        assert denied.body == .Text(r#"{"error":{"code":"bad_api_key"}}"#)
+    }
+}
+
+test "a route that succeeds is untouched" {
+    provide { Notes.Test, Notes.Http.App } {
+        assert http.call(.Get, "/notes/1").body == .Text("milk")
+    }
+}

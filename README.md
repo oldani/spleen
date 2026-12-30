@@ -12,7 +12,7 @@ spleen server
 Your app is now on http://localhost:8080, and restarts when you edit a `.blood` file.
 
 ```blood
-@derive(http.Api)
+@derive(spleen.Api)
 service Api {
     @http.get(path: "/")
     fn index() -> Greeting
@@ -21,6 +21,34 @@ service Api {
 layer Api.Live: Api {
     fn index() -> Greeting { Greeting { message: "Hello from Spleen" } }
 }
+```
+
+## Errors
+
+Declare an app's errors as an enum, and give each one a status:
+
+```blood
+@derive(spleen.Error)
+enum NoteError {
+    @spleen.Error(status: 404)
+    Missing { id: u64 },
+    @spleen.Error(status: 409)
+    Locked { by: str },
+}
+```
+
+A route lists the errors it can fail with:
+
+```blood
+fn get(id: u64) -> Note fails { NoteError } {
+    fail .Locked { by: "ana" }
+}
+```
+
+The name becomes the `code`, and the fields become the data:
+
+```json
+{"error":{"code":"locked","by":"ana"}}
 ```
 
 ## Working on Spleen

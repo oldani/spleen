@@ -3,7 +3,7 @@ namespace app
 @derive(std.Json)
 struct Greeting { message: str }
 
-@derive(http.Api)
+@derive(spleen.Api)
 service Api {
     @http.get(path: "/")
     fn index() -> Greeting
