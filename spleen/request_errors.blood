@@ -21,13 +21,13 @@ impl Error for Invalid {
     }
 }
 
-pub fn invalid_field(field: str, code: str) -> Invalid {
+pub fn Invalid.field(field: str, code: str) -> Invalid {
     Invalid { fields: [FieldError { field: field.clone(), code: code.clone() }] }
 }
 
 fn refusal<E: Error>(error: E) -> http.Answered { http.Answered { answer: E.reply(error) } }
 
-fn invalid(field: str, code: str) -> http.Answered { refusal(invalid_field(field, code)) }
+fn invalid(field: str, code: str) -> http.Answered { refusal(Invalid.field(field, code)) }
 
 fn query_refusal(error: http.QueryError) -> http.Answered {
     match error {

@@ -125,7 +125,7 @@ Rules that only your code can check use the same format:
 
 ```blood
 fn signup(form: Signup) -> User fails { spleen.Invalid } {
-    if is_taken(form.email) { fail spleen.invalid_field("email", "taken") }
+    if is_taken(form.email) { fail spleen.Invalid.field("email", "taken") }
     ...
 }
 ```

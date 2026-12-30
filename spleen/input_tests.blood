@@ -128,7 +128,7 @@ priv service Accounts {
 
 priv layer Accounts.Test: Accounts {
     fn signup(form: Signup) -> str fails { Invalid } {
-        if form.email == "ana@b.co" { fail invalid_field("email", "taken") }
+        if form.email == "ana@b.co" { fail Invalid.field("email", "taken") }
         "welcome"
     }
 }
