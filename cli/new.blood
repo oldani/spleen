@@ -2,7 +2,7 @@ namespace spleen_cli
 
 const REPO: str = "https://github.com/oldani/spleen.git"
 
-const GITIGNORE: str = ".spleen/\n"
+const GITIGNORE: str = ".spleen/\n.env\n"
 
 const MAIN: str = r#"namespace app
 
@@ -34,7 +34,7 @@ fn manifest() -> str {
             Dep {
                 name: "spleen"
                 source: .Git { url: "$REPO", tag: "v$VERSION", path: "spleen" }
-                caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+                caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
             }
             Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         ]
@@ -42,6 +42,7 @@ fn manifest() -> str {
             Grant { via: ["http", "schedule"], caps: [.Clock] }
             Grant { via: ["http", "tls"], caps: [.Fs] }
             Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+            Grant { via: ["spleen", "config"], caps: [.Env, .Fs] }
         ]
     }
     """

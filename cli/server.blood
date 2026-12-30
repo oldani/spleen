@@ -52,6 +52,8 @@ fn rebuild(args: Vec<str>, binary: str, mut app: Option<std.sys.IoChild>) needs 
     replace(mut app, .Some(start(binary)?))
 }
 
+fn read_env() -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(".env") ?? [] }
+
 fn watch_and_run(root: str, args: Vec<str>, binary: str, mut app: Option<std.sys.IoChild>) needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     defer signals.close() ?? ()
@@ -59,13 +61,17 @@ fn watch_and_run(root: str, args: Vec<str>, binary: str, mut app: Option<std.sys
     defer watch.Watch.close(move watcher)
     let _ = watcher.attach(root)
 
+    let env = read_env()
     rebuild(args, binary, mut app)?
     let events: Vec<watch.Event> = []
     while std.sys.Signals.try_recv(signals)? is .None {
         if has_exited(mut app) { say("the app stopped, waiting for changes") }
         events.clear()
         let _ = watcher.next_batch(mut events, TICK_MS)?
-        if events.any({ event => event.path.ends_with(".blood") }) { rebuild(args, binary, mut app)? }
+        let next_env = read_env()
+        let env_changed = next_env != env
+        env = next_env
+        if env_changed || events.any({ event => event.path.ends_with(".blood") }) { rebuild(args, binary, mut app)? }
     }
 }
 

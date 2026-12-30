@@ -1,0 +1,54 @@
+namespace spleen
+
+@derive(Settings)
+priv struct Shop {
+    port: u16 = 8080,
+    app_name: str,
+    database_url: std.Redacted<str>,
+    sentry_url: Option<str>,
+}
+
+priv fn load_shop(file: str, env: [(str, str)]) -> Shop fails { config.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from(env)?) } {
+        if file != "" { std.sys.write_text(".env", file)? }
+        read_settings<Shop>()?
+    }
+}
+
+priv fn issues_in(file: str, env: [(str, str)]) -> str fails { std.sys.IoError, std.Malformed } {
+    try {
+        let _ = load_shop(file, env)?
+        ""
+    } catch {
+        config.Error { issues } => std.text.join([ "$issue" for issue in issues ], "\n"),
+        _ => ?,
+    }
+}
+
+test "a setting is named after its field in upper case" {
+    let shop = load_shop("", [("PORT", "9000"), ("APP_NAME", "shop"), ("DATABASE_URL", "pg://db"), ("SENTRY_URL", "https://s")])?
+    assert shop.port == 9000 && shop.app_name == "shop" && shop.sentry_url == .Some("https://s")
+    assert shop.database_url.expose() == "pg://db"
+}
+
+test "the environment wins over .env, which wins over defaults" {
+    let file = "APP_NAME=file\nDATABASE_URL=\"pg://db\"\n"
+    let from_file = load_shop(file, [])?
+    assert from_file.app_name == "file" && from_file.port == 8080 && from_file.sentry_url == .None
+    assert load_shop(file, [("APP_NAME", "env")])?.app_name == "env"
+    assert load_shop("${file}PORT=9000\n", [])?.port == 9000
+}
+
+test "every bad setting is reported" {
+    assert issues_in("PORT=abc\n", [])? == """
+    PORT: invalid value: expected u16, got <REDACTED> (from .env:1:1 (PORT))
+    APP_NAME: missing: required configuration key
+    DATABASE_URL: missing: required configuration key
+    """.trim()
+    assert issues_in("APP_NAME\n", [])? == "invalid syntax: missing '=' in assignment (from .env:1:1)"
+}
+
+test "a secret is not printed" {
+    let shop = load_shop("", [("APP_NAME", "shop"), ("DATABASE_URL", "hunter2")])?
+    assert "${shop.database_url}" == "<REDACTED>"
+}

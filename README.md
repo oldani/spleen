@@ -9,7 +9,7 @@ cd my-app
 spleen server
 ```
 
-Your app is now on http://localhost:8080, and restarts when you edit a `.blood` file.
+Your app is now on http://localhost:8080, and restarts when you edit a `.blood` file or `.env`.
 
 ```blood
 @derive(spleen.Api)
@@ -151,6 +151,53 @@ fn signup(form: Signup) -> User fails { spleen.Invalid } {
 ```
 
 Query parameters, headers, cookies and forms are checked too, but report only the first problem.
+
+## Settings
+
+Describe your app's settings as a struct:
+
+```blood
+@derive(spleen.Settings)
+struct Settings {
+    port: u16 = 8080,
+    app_name: str,
+    database_url: std.Redacted<str>,
+    sentry_url: Option<str>,
+}
+```
+
+Load it when the app starts, and pass it to the layers that need it:
+
+```blood
+layer Api.Live(settings: view Settings): Api {
+    fn index() -> Greeting { Greeting { message: "Hello from ${settings.app_name}" } }
+}
+
+pub fn main() fails { spleen.InvalidSettings, std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let settings = spleen.settings<Settings>()?
+        provide { Api.Live(settings), Api.Http.App } { spleen.serve(settings.port)? }
+    }
+}
+```
+
+Each field is read from the variable with its name in upper case, so `app_name` is `APP_NAME`. The
+environment wins over a `.env` file in the folder you start the app from, and `.env` wins over the
+default. Keep `.env` out of git.
+
+If any setting is missing or wrong, the app lists them all and doesn't start:
+
+```
+spleen: configuration error (2 issues):
+  1. PORT: invalid value: expected u16, got <REDACTED> (from env PORT)
+  2. APP_NAME: missing: required configuration key
+```
+
+- A field is required unless it has a default or is an `Option`.
+- A field can be `str`, `bool`, `u16`, `u64`, `i64` or `std.Redacted<str>`. For another type of your own,
+  such as an enum, write an `impl config.Value` and add Blood's `config` package to your app.
+- Use `std.Redacted<str>` for secrets. It prints as `<REDACTED>`; `settings.database_url.expose()` gives
+  the value.
 
 ## Working on Spleen
 

@@ -9,7 +9,7 @@ pub enum Command {
         @cli.Command(positional: true, help: "Folder to create")
         path: str,
     },
-    @cli.Command(help: "Run the app, restarting it when a .blood file changes")
+    @cli.Command(help: "Run the app, restarting it when a .blood file or .env changes")
     Server {
         @cli.Command(positional: true, help: "Program to run (default: the package's entry)")
         entry: Option<str>,

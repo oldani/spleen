@@ -1,0 +1,51 @@
+namespace spleen
+
+@deriver(
+    derive_settings,
+    uses: [
+        config.Error, config.Snapshot, config.Value, std.Option, config.internal.new_err, config.internal.req,
+        config.internal.opt, config.internal.opt_if_present, config.internal.finish_err, config.internal.unwrap_req,
+        config.internal.apply_opt,
+    ],
+)
+pub trait Settings {
+    fn from_snapshot(snapshot: config.Snapshot) -> Self from {} fails { config.Error }
+}
+
+@derive(Copy)
+pub struct InvalidSettings {}
+
+fn env_named(fields: Vec<std.meta.Field>) -> Vec<std.meta.Field> {
+    let named = fields.clone()
+    for field in mut named {
+        field.attrs.push(std.meta.AttrArg { key: "key", value: .Str { value: std.text.ascii_upper_str(field.name) } })
+    }
+    named
+}
+
+pub fn derive_settings(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let schema = s.clone()
+    let target = std.meta.def_info(s, s.target)
+    if target.shape is .Struct { linear, fields } {
+        for def in mut schema.defs {
+            if def.path == target.path { def.shape = .Struct { linear, fields: env_named(fields) } }
+        }
+    }
+    try { config.derive_config(schema)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason: reason.replace("config.Config", "spleen.Settings") },
+    }
+}
+
+fn read_settings<T: Settings>() -> T needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    let names = [ name.clone() for (name, _) in std.sys.Env.vars() ]
+    T.from_snapshot(config.Loader.new().with_dotenv_file(".env", true).with_env_keys(names).finish()?)?
+}
+
+pub fn settings<T: Settings>() -> T needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { InvalidSettings } {
+    try { read_settings<T>()? } catch {
+        error => {
+            std.sys.Stdio.eprintln("spleen: $error")
+            fail InvalidSettings {}
+        },
+    }
+}
