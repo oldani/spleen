@@ -1,6 +1,6 @@
 namespace spleen_cli
 
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.2.0"
 
 @derive(cli.Command)
 pub enum Command {
