@@ -1,0 +1,19 @@
+namespace spleen
+
+@derive(Copy)
+pub struct Unauthorized {}
+
+@derive(Copy)
+pub struct Forbidden {}
+
+impl Error for std.NotFound {
+    fn reply(_error: Self) -> http.Response { spleen.internal.error_reply(404, "not_found", []) }
+}
+
+impl Error for Unauthorized {
+    fn reply(_error: Self) -> http.Response { spleen.internal.error_reply(401, "unauthorized", []) }
+}
+
+impl Error for Forbidden {
+    fn reply(_error: Self) -> http.Response { spleen.internal.error_reply(403, "forbidden", []) }
+}

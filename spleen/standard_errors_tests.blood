@@ -1,0 +1,46 @@
+namespace spleen
+
+@derive(spleen.Error)
+priv enum VaultError {
+    @spleen.Error(status: 409)
+    Sealed { by: str },
+}
+
+@derive(spleen.Api)
+priv service Vault {
+    @http.get(path: "/items/{id}")
+    fn get(id: u64) -> str fails { std.NotFound, Unauthorized, Forbidden, VaultError }
+}
+
+priv layer Vault.Test: Vault {
+    fn get(id: u64) -> str fails { std.NotFound, Unauthorized, Forbidden, VaultError } {
+        if id == 401 { fail Unauthorized {} }
+        if id == 403 { fail Forbidden {} }
+        if id == 409 { fail VaultError.Sealed { by: "ana" } }
+        let items: Vec<str> = ["gold"]
+        items.get(id)?
+    }
+}
+
+test "standard errors answer with their status and code" {
+    provide { Vault.Test, Vault.Http.App } {
+        let missing = http.call(.Get, "/items/9")
+        assert missing.status == 404
+        assert missing.body == .Text(r#"{"error":{"code":"not_found"}}"#)
+
+        let unauthorized = http.call(.Get, "/items/401")
+        assert unauthorized.status == 401
+        assert unauthorized.body == .Text(r#"{"error":{"code":"unauthorized"}}"#)
+
+        let forbidden = http.call(.Get, "/items/403")
+        assert forbidden.status == 403
+        assert forbidden.body == .Text(r#"{"error":{"code":"forbidden"}}"#)
+    }
+}
+
+test "a route can mix standard errors with its own" {
+    provide { Vault.Test, Vault.Http.App } {
+        assert http.call(.Get, "/items/0").body == .Text("gold")
+        assert http.call(.Get, "/items/409").body == .Text(r#"{"error":{"code":"sealed","by":"ana"}}"#)
+    }
+}

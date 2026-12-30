@@ -51,6 +51,22 @@ The name becomes the `code`, and the fields become the data:
 {"error":{"code":"locked","by":"ana"}}
 ```
 
+Three errors are ready to use:
+
+| Error | Status | Code |
+|---|---|---|
+| `std.NotFound` | 404 | `not_found` |
+| `spleen.Unauthorized` | 401 | `unauthorized` |
+| `spleen.Forbidden` | 403 | `forbidden` |
+
+Blood's own lookups fail with `std.NotFound`, so a missing item is a 404 with no extra code:
+
+```blood
+fn get(id: u64) -> Note fails { std.NotFound } {
+    Note { text: notes.get(id)? }
+}
+```
+
 ## Working on Spleen
 
 - `spleen/`: the library
