@@ -1,9 +1,20 @@
 namespace spleen
 
 @derive(std.Json)
-pub struct FieldError { field: str, code: str }
+pub struct FieldError {
+    field: str,
+    code: str,
+    @std.Json(omit_empty: true)
+    min: Option<i64> = .None,
+    @std.Json(omit_empty: true)
+    max: Option<i64> = .None,
+    @std.Json(omit_empty: true)
+    expected: Option<str> = .None,
+    @std.Json(omit_empty: true)
+    allowed: Vec<str> = [],
+}
 
-@derive(Copy, spleen.Error)
+@derive(spleen.Error)
 enum RequestError {
     @spleen.Error(status: 404)
     RouteNotFound,
@@ -11,6 +22,8 @@ enum RequestError {
     MethodNotAllowed,
     @spleen.Error(status: 400)
     BadRequest,
+    @spleen.Error(status: 415)
+    UnsupportedMediaType { expected: str },
 }
 
 pub struct Invalid { fields: Vec<FieldError> }
@@ -85,7 +98,15 @@ pub fn spleen.internal.cookie_req<T: http.ParamValue>(req: http.Request, name: s
     spleen.internal.cookie_opt<T>(req, name)? ?? fail invalid(name, "required")
 }
 
+fn is_json(content_type: str) -> bool {
+    let kind = std.text.ascii_lower_str(content_type.split(";")[0].trim())
+    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+}
+
 pub fn spleen.internal.body_json<T: Input>(req: http.Request) -> T fails { http.Answered } {
+    if !is_json(req.header("Content-Type") ?? "") {
+        fail refusal(RequestError.UnsupportedMediaType { expected: "application/json" })
+    }
     let value = std.json.decode_value_bytes(req.body_bytes(), 128) ?? fail refusal(RequestError.BadRequest)
     let errors = InputErrors { fields: [] }
     let read = Input.read<T>(.Some(value), "", Rules {}, mut errors)

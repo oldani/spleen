@@ -39,7 +39,9 @@ fn choice_plan(s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.
     let value = std.meta.param(mut b, 0)
     let path = std.meta.param(mut b, 1)
     let errors = std.meta.param(mut b, 3)
-    let body: std.meta.Expr = quote { $read_choice::<$(target)>($value, $path, mut $errors) }
+    let choices: Vec<std.meta.Expr> = []
+    for variant in variants { choices.push(std.meta.enum_unit(mut b, s.target, variant.name)) }
+    let body: std.meta.Expr = quote { $read_choice::<$(target)>($value, $path, [..$choices], mut $errors) }
     std.meta.emit_one(b, "read", .Default, body)
 }
 

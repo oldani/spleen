@@ -9,9 +9,20 @@ pub struct Rules { min: Option<i64> = .None, max: Option<i64> = .None, email: bo
 
 pub struct InputErrors { fields: Vec<FieldError> }
 
+fn InputErrors.push(mut errors: InputErrors, move error: FieldError) {
+    if errors.fields.len() < MAX_FIELD_ERRORS { errors.fields.push(error) }
+}
+
 pub fn InputErrors.add(mut errors: InputErrors, field: str, code: str) {
-    if errors.fields.len() == MAX_FIELD_ERRORS { return }
-    errors.fields.push(FieldError { field: field.clone(), code: code.clone() })
+    errors.push(FieldError { field: field.clone(), code: code.clone() })
+}
+
+fn InputErrors.too_low(mut errors: InputErrors, field: str, code: str, min: i64) {
+    errors.push(FieldError { field: field.clone(), code: code.clone(), min: .Some(min) })
+}
+
+fn InputErrors.too_high(mut errors: InputErrors, field: str, code: str, max: i64) {
+    errors.push(FieldError { field: field.clone(), code: code.clone(), max: .Some(max) })
 }
 
 @deriver(
@@ -23,7 +34,7 @@ pub trait Input {
     fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self>
 }
 
-fn read_as<T>(value: Option<view std.json.Value>, path: str, mut errors: InputErrors, convert: std.json.Value -> Option<T>) -> Option<T> {
+fn read_as<T>(value: Option<view std.json.Value>, path: str, expected: str, mut errors: InputErrors, convert: std.json.Value -> Option<T>) -> Option<T> {
     let .Some(found) = value else {
         errors.add(path, "required")
         return .None
@@ -33,17 +44,15 @@ fn read_as<T>(value: Option<view std.json.Value>, path: str, mut errors: InputEr
         return .None
     }
     let converted = convert(found)
-    if converted.is_none() { errors.add(path, "invalid") }
+    if converted.is_none() {
+        errors.push(FieldError { field: path.clone(), code: "invalid", expected: .Some(expected.clone()) })
+    }
     converted
 }
 
-fn is_below(n: u64, min: Option<i64>) -> bool { min is .Some(limit) && limit > 0 && n < limit.to_u64() }
-
-fn is_above(n: u64, max: Option<i64>) -> bool { max is .Some(limit) && (limit < 0 || n > limit.to_u64()) }
-
 fn check_size(size: u64, path: str, rules: Rules, low: str, high: str, mut errors: InputErrors) {
-    if is_below(size, rules.min) { errors.add(path, low) }
-    if is_above(size, rules.max) { errors.add(path, high) }
+    if rules.min is .Some(min) && min > 0 && size < min.to_u64() { errors.too_low(path, low, min) }
+    if rules.max is .Some(max) && (max < 0 || size > max.to_u64()) { errors.too_high(path, high, max) }
 }
 
 fn is_email(text: str) -> bool {
@@ -55,23 +64,40 @@ fn is_email(text: str) -> bool {
 }
 
 fn read_unsigned(value: Option<view std.json.Value>, path: str, rules: Rules, limit: u64, mut errors: InputErrors) -> Option<u64> {
-    let read = read_as<u64>(value, path, mut errors, { v => v.as_u64().filter { n => n <= limit } })
+    if value is .Some(found) {
+        if found.as_i64() is .Some(n) && n < 0 {
+            errors.too_low(path, "too_small", rules.min ?? 0)
+            return .None
+        }
+        if found.as_u64() is .Some(n) && n > limit {
+            errors.too_high(path, "too_big", std.num.min(rules.max ?? limit.to_i64(), limit.to_i64()))
+            return .None
+        }
+    }
+    let read = read_as<u64>(value, path, "integer", mut errors, { v => v.as_u64() })
     if read is .Some(n) { check_size(n, path, rules, "too_small", "too_big", mut errors) }
     read
 }
 
 fn read_signed(value: Option<view std.json.Value>, path: str, rules: Rules, low: i64, high: i64, mut errors: InputErrors) -> Option<i64> {
-    let read = read_as<i64>(value, path, mut errors, { v => v.as_i64().filter { n => n >= low && n <= high } })
-    if read is .Some(n) {
-        if rules.min is .Some(min) && n < min { errors.add(path, "too_small") }
-        if rules.max is .Some(max) && n > max { errors.add(path, "too_big") }
+    if value is .Some(found) && found.as_u64() is .Some(n) && n > high.to_u64() {
+        errors.too_high(path, "too_big", std.num.min(rules.max ?? high, high))
+        return .None
     }
+    let read = read_as<i64>(value, path, "integer", mut errors, { v => v.as_i64() })
+    let .Some(n) = read else { return .None }
+    if n < low {
+        errors.too_low(path, "too_small", std.num.max(rules.min ?? low, low))
+        return .None
+    }
+    if rules.min is .Some(min) && n < min { errors.too_low(path, "too_small", min) }
+    if rules.max is .Some(max) && n > max { errors.too_high(path, "too_big", max) }
     read
 }
 
 impl Input for str {
     fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
-        let read = read_as<str>(value, path, mut errors, { v => v.as_str() })
+        let read = read_as<str>(value, path, "string", mut errors, { v => v.as_str() })
         if read is .Some(text) {
             check_size(std.text.char_count(text), path, rules, "too_short", "too_long", mut errors)
             if rules.email && !is_email(text) { errors.add(path, "invalid_email") }
@@ -82,7 +108,7 @@ impl Input for str {
 
 impl Input for bool {
     fn read(value: Option<view std.json.Value>, path: str, _rules: Rules, mut errors: InputErrors) -> Option<Self> {
-        read_as<bool>(value, path, mut errors, { v => v.as_bool() })
+        read_as<bool>(value, path, "boolean", mut errors, { v => v.as_bool() })
     }
 }
 
@@ -136,10 +162,10 @@ impl Input for i64 {
 
 impl Input for f64 {
     fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
-        let read = read_as<f64>(value, path, mut errors, { v => v.as_f64() })
+        let read = read_as<f64>(value, path, "number", mut errors, { v => v.as_f64() })
         if read is .Some(n) {
-            if rules.min is .Some(min) && n < min.to_f64() { errors.add(path, "too_small") }
-            if rules.max is .Some(max) && n > max.to_f64() { errors.add(path, "too_big") }
+            if rules.min is .Some(min) && n < min.to_f64() { errors.too_low(path, "too_small", min) }
+            if rules.max is .Some(max) && n > max.to_f64() { errors.too_high(path, "too_big", max) }
         }
         read
     }
@@ -161,7 +187,7 @@ impl<T: Input> Input for Option<T> {
 
 impl<T: Input> Input for Vec<T> {
     fn read(value: Option<view std.json.Value>, path: str, rules: Rules, mut errors: InputErrors) -> Option<Self> {
-        let count = read_as<u64>(value, path, mut errors, { v => if v.is_array() { .Some(v.len()) } else { .None } })
+        let count = read_as<u64>(value, path, "array", mut errors, { v => if v.is_array() { .Some(v.len()) } else { .None } })
         let (.Some(list), .Some(len)) = (value, count) else { return .None }
         check_size(len, path, rules, "too_few", "too_many", mut errors)
         let items: Vec<T> = []
@@ -177,16 +203,19 @@ pub fn spleen.internal.read_field<T: Input>(object: Option<view std.json.Value>,
     Input.read<T>(value, if path == "" { name.clone() } else { "$path.$name" }, rules, mut errors)
 }
 
-pub fn spleen.internal.read_choice<T: std.Json>(value: Option<view std.json.Value>, path: str, mut errors: InputErrors) -> Option<T> {
-    let name = read_as<str>(value, path, mut errors, { v => v.as_str() })
+pub fn spleen.internal.read_choice<T: std.Json>(value: Option<view std.json.Value>, path: str, choices: Vec<T>, mut errors: InputErrors) -> Option<T> {
+    let name = read_as<str>(value, path, "string", mut errors, { v => v.as_str() })
     let .Some(text) = name else { return .None }
     let choice = (try std.json.decode<T>(std.json.encode(text))).ok()
-    if choice.is_none() { errors.add(path, "not_allowed") }
+    if choice.is_none() {
+        let allowed = [ std.json.decode<str>(std.json.encode(each)) ?? "" for each in choices ]
+        errors.push(FieldError { field: path.clone(), code: "not_allowed", allowed })
+    }
     choice
 }
 
 pub fn spleen.internal.is_object(value: Option<view std.json.Value>, path: str, mut errors: InputErrors) -> bool {
-    read_as<()>(value, path, mut errors, { v => if v.is_object() { .Some(()) } else { .None } }).is_some()
+    read_as<()>(value, path, "object", mut errors, { v => if v.is_object() { .Some(()) } else { .None } }).is_some()
 }
 
 pub fn spleen.internal.taken<T>(move read: Option<T>) -> T fails { std.NotFound } { read.get()? }

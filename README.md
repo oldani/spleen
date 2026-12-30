@@ -74,6 +74,7 @@ Spleen answers bad requests in the same format, before your code runs:
 | Unknown URL | 404 | `route_not_found` |
 | Wrong method | 405 | `method_not_allowed` |
 | Broken JSON or encoding | 400 | `bad_request` |
+| JSON body without a JSON `Content-Type` | 415 | `unsupported_media_type` |
 | Missing or wrong value | 422 | `invalid` |
 
 `invalid` says which field is wrong. Its code is `required`, `invalid` or `duplicate`:
@@ -104,11 +105,13 @@ struct Signup {
 ```json
 {"error":{"code":"invalid","fields":[
   {"field":"email","code":"invalid_email"},
-  {"field":"password","code":"too_short"}
+  {"field":"password","code":"too_short","min":8}
 ]}}
 ```
 
-- Types are strict: `"5"` is not a number and `"true"` is not a bool. Both are `invalid`.
+- Types are strict: `"5"` is not a number and `"true"` is not a bool. Both are `invalid`, with the type
+  that was `expected`.
+- The reply never repeats the value that was sent.
 - A field is `required` unless it is an `Option`. Unknown fields are ignored.
 - Nested fields carry their path, such as `address.city` or `tags[2].name`.
 
@@ -118,6 +121,9 @@ struct Signup {
 | `max` | `too_long` | `too_big` | `too_many` |
 | `email` | `invalid_email` | | |
 
+The reply includes the `min` or `max` that was broken. A number that doesn't fit its Blood type, such as
+256 for a `u8`, is `too_big` or `too_small` too.
+
 A field with a fixed set of values is an enum. Any other text is `not_allowed`:
 
 ```blood
@@ -126,7 +132,11 @@ A field with a fixed set of values is an enum. Any other text is `not_allowed`:
 enum Status { Draft, InReview, Published }
 ```
 
-It accepts the names `std.Json` writes, here `draft`, `in_review` and `published`.
+It accepts the names `std.Json` writes, and lists them when it refuses one:
+
+```json
+{"field":"status","code":"not_allowed","allowed":["draft","in_review","published"]}
+```
 
 If the JSON uses another name for a field, set it for both derives:
 `@std.Json(rename: "firstName")` and `@spleen.Input(rename: "firstName")`.

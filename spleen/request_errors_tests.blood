@@ -53,7 +53,7 @@ priv fn body_of(reply: http.Response) -> str {
 
 priv fn get(target: str, headers: str) -> str needs { http.App } { body_of(http.call(.Get, target, headers)) }
 
-priv fn post(target: str, body: str) -> str needs { http.App } { body_of(http.call(.Post, target, "", body)) }
+priv fn post(target: str, body: str) -> str needs { http.App } { body_of(http.call(.Post, target, "Content-Type: application/json\r\n", body)) }
 
 priv fn invalid_body(field: str, code: str) -> str {
     "422 {\"error\":{\"code\":\"invalid\",\"fields\":[{\"field\":\"$field\",\"code\":\"$code\"}]}}"
@@ -92,8 +92,8 @@ test "a body that is not the expected json" {
             assert post("/tasks", body) == BAD_REQUEST
         }
         assert post("/tasks", "{}") == invalid_body("title", "required")
-        assert post("/tasks", r#"{"title":5}"#) == invalid_body("title", "invalid")
-        assert post("/tasks", r#"{"title":"milk","note":5}"#) == invalid_body("note", "invalid")
+        assert post("/tasks", r#"{"title":5}"#).contains(r#"{"field":"title","code":"invalid","expected":"string"}"#)
+        assert post("/tasks", r#"{"title":"milk","note":5}"#).contains(r#"{"field":"note","code":"invalid","expected":"string"}"#)
     }
 }
 
@@ -111,5 +111,26 @@ test "bad query, header, cookie and form values" {
         assert get("/session", "Cookie: sid=x\r\n") == invalid_body("sid", "invalid")
         assert post("/form", "") == invalid_body("limit", "required")
         assert post("/form", "limit=%zz") == BAD_REQUEST
+    }
+}
+
+priv fn post_as(content_type: str) -> str needs { http.App } {
+    body_of(http.call(.Post, "/tasks", content_type, r#"{"title":"milk"}"#))
+}
+
+test "a json body needs a json content type" {
+    provide { Tasks.Test, Tasks.Http.App } {
+        for kind in ["application/json", "Application/JSON; charset=utf-8", "application/problem+json"] {
+            assert post_as("Content-Type: $kind\r\n") == "200 milk"
+        }
+        for header in ["", "Content-Type: text/plain\r\n", "Content-Type: application/x-www-form-urlencoded\r\n", "Content-Type: text/plain; application/json\r\n"] {
+            assert post_as(header) == r#"415 {"error":{"code":"unsupported_media_type","expected":"application/json"}}"#
+        }
+    }
+}
+
+test "the generated client sends a json content type" {
+    provide { Tasks.Test, Tasks.Http.App, http.Call.Loopback } {
+        assert Tasks.Http.Client { base: "http://local" }.add(Draft { title: "milk", note: .None })? == "milk"
     }
 }
