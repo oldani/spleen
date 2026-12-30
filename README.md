@@ -67,6 +67,24 @@ fn get(id: u64) -> Note fails { std.NotFound } {
 }
 ```
 
+Spleen answers bad requests in the same format, before your code runs:
+
+| Problem | Status | Code |
+|---|---|---|
+| Unknown URL | 404 | `route_not_found` |
+| Wrong method | 405 | `method_not_allowed` |
+| Broken JSON or encoding | 400 | `bad_request` |
+| Missing or wrong value | 422 | `invalid` |
+
+`invalid` says which field is wrong. Its code is `required`, `invalid` or `duplicate`:
+
+```json
+{"error":{"code":"invalid","fields":[{"field":"title","code":"required"}]}}
+```
+
+Only the first wrong field is reported. Malformed or oversized HTTP requests are refused
+before routing, and still get plain text.
+
 ## Working on Spleen
 
 - `spleen/`: the library

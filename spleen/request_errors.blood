@@ -1,0 +1,97 @@
+namespace spleen
+
+@derive(std.Json)
+struct FieldError { field: str, code: str }
+
+@derive(spleen.Error)
+enum RequestError {
+    @spleen.Error(status: 404)
+    RouteNotFound,
+    @spleen.Error(status: 405)
+    MethodNotAllowed,
+    @spleen.Error(status: 400)
+    BadRequest,
+    @spleen.Error(status: 422)
+    Invalid { fields: Vec<FieldError> },
+}
+
+fn refusal(error: RequestError) -> http.Answered { http.Answered { answer: Error.reply(error) } }
+
+fn invalid(field: str, code: str) -> http.Answered {
+    refusal(.Invalid { fields: [FieldError { field: field.clone(), code: code.clone() }] })
+}
+
+fn query_refusal(error: http.QueryError) -> http.Answered {
+    match error {
+        .MalformedQuery { .. } => refusal(.BadRequest),
+        .MissingField { name } => invalid(name, "required"),
+        .DuplicateField { name } => invalid(name, "duplicate"),
+        .InvalidField { name, .. } => invalid(name, "invalid"),
+    }
+}
+
+fn json_refusal(body: [u8], error: std.json.Bad) -> http.Answered {
+    let is_json = (try std.json.decode_value_bytes(body, 128)) is .Ok(_)
+    if is_json && error.field is .Some(field) {
+        return invalid(field, if error.found is .Missing { "required" } else { "invalid" })
+    }
+    refusal(.BadRequest)
+}
+
+pub fn spleen.internal.unmatched(req: http.Request) -> http.Response {
+    if req.match_status == 405 { return Error.reply(RequestError.MethodNotAllowed).with_header("Allow", req.allow) }
+    Error.reply(RequestError.RouteNotFound)
+}
+
+pub fn spleen.internal.path_param<T: http.ParamValue>(req: http.Request, offset: u8, slot: u64, mode: http.internal.PathMode) -> T from {} fails { http.Answered } {
+    try { http.internal.path_param<T>(req, offset, slot, mode)? } catch {
+        http.Answered { answer } => fail refusal(if answer.status == 404 { .RouteNotFound } else { .BadRequest }),
+    }
+}
+
+pub fn spleen.internal.query_pairs(req: http.Request) -> Vec<(str, str)> fails { http.Answered } {
+    try { http.internal.query_pairs(req)? } catch { http.Answered { .. } => fail refusal(.BadRequest) }
+}
+
+pub fn spleen.internal.query_req<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> T fails { http.Answered } {
+    try { http.internal.query_decode_req<T>(pairs, key, last_wins)? } catch { error => fail query_refusal(error) }
+}
+
+pub fn spleen.internal.query_opt<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> Option<T> fails { http.Answered } {
+    try { http.internal.query_decode_opt<T>(pairs, key, last_wins)? } catch { error => fail query_refusal(error) }
+}
+
+pub fn spleen.internal.query_vec<T: http.ParamValue>(pairs: [(str, str)], key: str) -> Vec<T> fails { http.Answered } {
+    try { http.internal.query_decode_vec<T>(pairs, key)? } catch { error => fail query_refusal(error) }
+}
+
+pub fn spleen.internal.query_struct<Q: http.Query>(pairs: [(str, str)]) -> Q fails { http.Answered } {
+    try { Q.from_query_pairs(pairs)? } catch { error => fail query_refusal(error) }
+}
+
+pub fn spleen.internal.header_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered } {
+    try { http.internal.header_opt<T>(req, name)? } catch { http.Answered { .. } => fail invalid(name, "invalid") }
+}
+
+pub fn spleen.internal.header_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered } {
+    spleen.internal.header_opt<T>(req, name)? ?? fail invalid(name, "required")
+}
+
+pub fn spleen.internal.cookie_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered } {
+    try { http.internal.cookie_opt<T>(req, name)? } catch { http.Answered { .. } => fail invalid(name, "invalid") }
+}
+
+pub fn spleen.internal.cookie_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered } {
+    spleen.internal.cookie_opt<T>(req, name)? ?? fail invalid(name, "required")
+}
+
+pub fn spleen.internal.body_json<T: std.Json>(req: http.Request) -> T fails { http.Answered } {
+    let body = req.body_bytes()
+    try { std.json.decode_bytes<T>(body)? } catch { error => fail json_refusal(body, error) }
+}
+
+pub fn spleen.internal.body_form<Q: http.Query>(req: http.Request) -> Q fails { http.Answered } {
+    let text = std.bytes.to_str(req.body_bytes()) ?? fail refusal(.BadRequest)
+    let pairs = http.parse_query_pairs(text) ?? fail refusal(.BadRequest)
+    spleen.internal.query_struct<Q>(pairs)?
+}

@@ -33,24 +33,24 @@ namespace spleen
         http.internal.make_contract, http.internal.make_endpoint, http.internal.make_param,
         http.internal.opt_u64, http.internal.url_new, http.internal.url_lit, http.internal.url_param,
         http.internal.url_wildcard, http.internal.url_query_struct, http.internal.url_append_query,
-        http.internal.url_join, http.internal.url_join_mount, http.internal.unmatched,
+        http.internal.url_join, http.internal.url_join_mount, spleen.internal.unmatched,
         http.internal.match_offset, http.internal.in_range, http.internal.take_at, http.internal.unpack_at,
         http.internal.into_request, http.internal.swap_table, http.internal.req_head,
-        http.internal.req_body_bytes, http.internal.path_param, http.internal.query_pairs,
-        http.internal.query_req, http.internal.query_opt, http.internal.query_vec, http.internal.query_struct,
-        http.internal.header_req, http.internal.header_opt, http.internal.cookie_req, http.internal.cookie_opt,
-        http.internal.body_json, http.internal.body_form, http.internal.body_raw_vec,
-        http.internal.response_empty, http.internal.response_text, http.internal.response_bytes,
-        http.internal.response_json, http.internal.with_empty, http.internal.with_text,
-        http.internal.with_bytes, http.internal.with_json, http.Call, http.ClientRequest, http.ClientResponse,
-        http.internal.client_mount_base, http.internal.client_request, http.internal.client_header_req,
-        http.internal.client_header_opt, http.internal.client_cookie_req, http.internal.client_cookie_opt,
-        http.internal.client_body_json, http.internal.client_body_form, http.internal.client_body_slice,
-        http.internal.client_body_vec, http.internal.client_send, http.internal.client_recv_empty,
-        http.internal.client_recv_text, http.internal.client_recv_bytes, http.internal.client_recv_json,
-        http.internal.client_recv_with_empty, http.internal.client_recv_with_text,
-        http.internal.client_recv_with_bytes, http.internal.client_recv_with_json,
-        spleen.internal.error_response,
+        http.internal.req_body_bytes, spleen.internal.path_param, spleen.internal.query_pairs,
+        spleen.internal.query_req, spleen.internal.query_opt, spleen.internal.query_vec,
+        spleen.internal.query_struct, spleen.internal.header_req, spleen.internal.header_opt,
+        spleen.internal.cookie_req, spleen.internal.cookie_opt, spleen.internal.body_json,
+        spleen.internal.body_form, http.internal.body_raw_vec, http.internal.response_empty,
+        http.internal.response_text, http.internal.response_bytes, http.internal.response_json,
+        http.internal.with_empty, http.internal.with_text, http.internal.with_bytes, http.internal.with_json,
+        http.Call, http.ClientRequest, http.ClientResponse, http.internal.client_mount_base,
+        http.internal.client_request, http.internal.client_header_req, http.internal.client_header_opt,
+        http.internal.client_cookie_req, http.internal.client_cookie_opt, http.internal.client_body_json,
+        http.internal.client_body_form, http.internal.client_body_slice, http.internal.client_body_vec,
+        http.internal.client_send, http.internal.client_recv_empty, http.internal.client_recv_text,
+        http.internal.client_recv_bytes, http.internal.client_recv_json, http.internal.client_recv_with_empty,
+        http.internal.client_recv_with_text, http.internal.client_recv_with_bytes,
+        http.internal.client_recv_with_json, spleen.internal.error_response,
     ],
 )
 pub trait Api {}
@@ -58,7 +58,7 @@ pub trait Api {}
 pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan {
     let schema = s.clone()
     for def in mut schema.defs {
-        if def.path == "spleen.internal.error_response" { def.path = "http.internal.error_response" }
+        if def.path.starts_with("spleen.internal.") { def.path = def.path.replace("spleen.", "http.") }
     }
     http.derive_api(schema)
 }

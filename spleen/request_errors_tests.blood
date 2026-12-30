@@ -1,0 +1,118 @@
+namespace spleen
+
+type Percent = u64 where self <= 100
+
+@derive(std.Json)
+priv struct Draft { title: str, done: Percent, note: Option<str> }
+
+@derive(Copy, http.Query)
+priv struct Page { limit: u64 }
+
+@derive(spleen.Api)
+priv service Tasks {
+    @http.get(path: "/tasks/{id}")
+    fn get(id: u64) -> str
+
+    @http.post(path: "/tasks")
+    @http.body(draft)
+    fn add(draft: Draft) -> str
+
+    @http.get(path: "/search")
+    @http.query_params(limit: "limit", exact: "exact")
+    fn search(limit: u64, exact: Option<bool>) -> str
+
+    @http.get(path: "/pages")
+    @http.query_struct(page)
+    fn pages(page: Page) -> str
+
+    @http.get(path: "/tenant")
+    @http.headers(tenant: "X-Tenant", retry: "X-Retry")
+    fn tenant(tenant: str, retry: Option<u64>) -> str
+
+    @http.get(path: "/session")
+    @http.cookies(sid: "sid")
+    fn session(sid: u64) -> str
+
+    @http.post(path: "/form")
+    @http.form(page)
+    fn form(page: Page) -> str
+}
+
+priv layer Tasks.Test: Tasks {
+    fn get(id: u64) -> str { "$id" }
+    fn add(draft: Draft) -> str { draft.title.clone() }
+    fn search(limit: u64, exact: Option<bool>) -> str { "$limit ${exact ?? false}" }
+    fn pages(page: Page) -> str { "${page.limit}" }
+    fn tenant(tenant: str, retry: Option<u64>) -> str { "$tenant ${retry ?? 0}" }
+    fn session(sid: u64) -> str { "$sid" }
+    fn form(page: Page) -> str { "${page.limit}" }
+}
+
+priv fn body_of(reply: http.Response) -> str {
+    let text = match reply.body { .Text(text) => text, _ => "" }
+    "${reply.status} $text"
+}
+
+priv fn get(target: str, headers: str) -> str needs { http.App } { body_of(http.call(.Get, target, headers)) }
+
+priv fn post(target: str, body: str) -> str needs { http.App } { body_of(http.call(.Post, target, "", body)) }
+
+priv fn invalid_body(field: str, code: str) -> str {
+    "422 {\"error\":{\"code\":\"invalid\",\"fields\":[{\"field\":\"$field\",\"code\":\"$code\"}]}}"
+}
+
+const BAD_REQUEST: str = r#"400 {"error":{"code":"bad_request"}}"#
+const ROUTE_NOT_FOUND: str = r#"404 {"error":{"code":"route_not_found"}}"#
+
+test "good requests still get through" {
+    provide { Tasks.Test, Tasks.Http.App } {
+        assert get("/tasks/5", "") == "200 5"
+        assert post("/tasks", r#"{"title":"milk","done":10}"#) == "200 milk"
+        assert get("/search?limit=5&exact=true", "") == "200 5 true"
+        assert get("/search?limit=5", "") == "200 5 false"
+        assert get("/pages?limit=5", "") == "200 5"
+        assert get("/tenant", "X-Tenant: acme\r\nX-Retry: 2\r\n") == "200 acme 2"
+        assert get("/tenant", "X-Tenant: acme\r\n") == "200 acme 0"
+        assert get("/session", "Cookie: sid=7\r\n") == "200 7"
+        assert post("/form", "limit=5") == "200 5"
+    }
+}
+
+test "unknown routes and wrong methods" {
+    provide { Tasks.Test, Tasks.Http.App } {
+        assert get("/nope", "") == ROUTE_NOT_FOUND
+        assert get("/tasks/abc", "") == ROUTE_NOT_FOUND
+        let wrong = http.call(.Delete, "/tasks/5")
+        assert body_of(wrong) == r#"405 {"error":{"code":"method_not_allowed"}}"#
+        assert wrong.header("Allow") == .Some("GET, HEAD")
+    }
+}
+
+test "a body that is not the expected json" {
+    provide { Tasks.Test, Tasks.Http.App } {
+        for body in ["", "nope", r#"{"title":"#, r#"{"title":nope}"#, "[]", "5"] {
+            assert post("/tasks", body) == BAD_REQUEST
+        }
+        assert post("/tasks", "{}") == invalid_body("title", "required")
+        assert post("/tasks", r#"{"title":5,"done":1}"#) == invalid_body("title", "invalid")
+        assert post("/tasks", r#"{"title":"milk","done":500}"#) == invalid_body("done", "invalid")
+        assert post("/tasks", r#"{"title":"milk","done":1,"note":5}"#) == invalid_body("note", "invalid")
+    }
+}
+
+test "bad query, header, cookie and form values" {
+    provide { Tasks.Test, Tasks.Http.App } {
+        assert get("/search", "") == invalid_body("limit", "required")
+        assert get("/search?limit=x", "") == invalid_body("limit", "invalid")
+        assert get("/search?limit=1&limit=2", "") == invalid_body("limit", "duplicate")
+        assert get("/search?limit=1&exact=x", "") == invalid_body("exact", "invalid")
+        assert get("/search?limit=%ff", "") == BAD_REQUEST
+        assert get("/pages", "") == invalid_body("limit", "required")
+        assert get("/tenant", "") == invalid_body("X-Tenant", "required")
+        assert get("/tenant", "X-Tenant: acme\r\nX-Retry: x\r\n") == invalid_body("X-Retry", "invalid")
+        assert get("/session", "") == invalid_body("sid", "required")
+        assert get("/session", "Cookie: sid=x\r\n") == invalid_body("sid", "invalid")
+        assert post("/form", "") == invalid_body("limit", "required")
+        assert post("/form", "limit=%zz") == BAD_REQUEST
+    }
+}
